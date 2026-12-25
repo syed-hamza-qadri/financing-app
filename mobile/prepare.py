@@ -9,8 +9,9 @@ def edit(path, old, new):
     p.write_text(s.replace(old, new, 1))
 
 assets = Path('android/app/src/main/assets/public')
-url = os.environ.get('API_URL', '').strip().rstrip('/')
-assert not url or url.startswith('https://'), 'API_URL must start with https://'
+# The GitHub variable API_URL can point the app somewhere else; without it, the app uses the live site.
+url = (os.environ.get('API_URL', '').strip() or 'https://saaq-cloth.vercel.app').rstrip('/')
+assert url.startswith('https://'), 'API_URL must start with https://'
 (assets / 'config.js').write_text(f'window.API_BASE = {json.dumps(url)}\n')
 # The pages are inside the app, and older Android web views block Capacitor's own script under this rule.
 index = assets / 'index.html'
