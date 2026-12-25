@@ -17,14 +17,19 @@ export function saleReceipt(acc, sale) {
   const advance = acc.payments.filter((p) => p.sale_id === sale.id)
   const balance = balanceOf(acc)
   const t = paper.totals
-  if (stitching || discount) t.push(['Cloth price', money(sum(sale.items, (i) => i.price * i.qty))])
   if (stitching) t.push(['Stitching', money(stitching)])
   if (discount) t.push(['Discount', `− ${money(discount)}`])
   t.push(['Total', money(sale.total), true])
-  if (advance.length) t.push([`Received with order (${advance[0].method})`, money(sum(advance, (p) => p.amount))])
-  if (paid) t.push([sale.items.length ? 'Paid on this order' : 'Paid', money(paid)])
-  t.push(left ? [sale.items.length ? 'Left on this order' : 'Left to pay', money(left), true] : ['Status', 'PAID IN FULL', true])
-  if (left && sale.due_date) t.push(['Please pay by', day(sale.due_date)])
+  const now = sum(advance, (p) => p.amount)
+  if (!left) {
+    // Paid in full: one line for the money, nothing about what is left.
+    t.push(advance.length && now >= paid ? [`Received amount (${advance[0].method})`, money(now)] : ['Received amount', money(paid)])
+    t.push(['Status', 'PAID IN FULL', true])
+  } else {
+    if (advance.length) t.push([`Received with order (${advance[0].method})`, money(now)])
+    if (paid && paid !== now) t.push([sale.items.length ? 'Paid on this order' : 'Paid', money(paid)])
+    t.push([sale.items.length ? 'Left on this order' : 'Left to pay', money(left), true])
+  }
   if (balance > 0 && balance !== left) t.push(['Total remaining on your account', money(balance)])
   if (balance < 0) t.push(['Your advance credit with us', money(-balance)])
   if (sale.items.some((i) => i.stitched)) t.push(['Order', sale.status])
@@ -104,12 +109,12 @@ function paint(ctx, paper) {
     for (const line of wrap(text, width)) { y += size * gap; ctx.fillText(line, x, y) }
   }
   const pair = (label, value, options = {}) => {
-    const { size = 22, weight = 500, color = '#12201C' } = options
+    const { size = 22, weight = 500, color = '#12201C', share = 0.48 } = options
     const start = y
-    write(value, { x: W - M, size, weight, color, width: (W - 2 * M) * 0.5, align: 'right' })
+    write(value, { x: W - M, size, weight, color, width: (W - 2 * M) * (0.98 - share), align: 'right' })
     const afterValue = y
     y = start
-    write(label, { size, weight, color, width: (W - 2 * M) * 0.48 })
+    write(label, { size, weight, color, width: (W - 2 * M) * share })
     y = Math.max(y, afterValue)
   }
   const rule = () => { y += 18; ctx.fillStyle = '#E6E3DA'; ctx.fillRect(M, y, W - 2 * M, 2); y += 8 }
@@ -125,17 +130,27 @@ function paint(ctx, paper) {
   y = band + 18
   write(paper.title, { size: 28, weight: 800, color: '#0F6B58' })
   y += 6
-  for (const [l, v] of paper.meta) pair(l, v, { size: 20, color: '#55635E' })
+  for (const [l, v] of paper.meta) pair(l, v, { size: 22, color: '#3F4D48' })
   if (paper.items.length) {
     rule()
     for (const item of paper.items) {
-      pair(item.name, item.amount, { weight: 700 })
-      for (const note of item.notes) write(note, { size: 18, color: '#55635E' })
+      pair(item.name, item.amount, { size: 25, weight: 700 })
+      for (const note of item.notes) write(note, { size: 20, color: '#3F4D48' })
       y += 10
     }
   }
   rule()
-  for (const [l, v, bold] of paper.totals) pair(l, v, bold ? { size: 26, weight: 800 } : {})
+  for (const [l, v, bold] of paper.totals) {
+    if (!bold) { pair(l, v, { size: 24, share: 0.64 }); continue }
+    // Key figures sit on a tinted band so they are seen first.
+    const options = { size: 30, weight: 800 }, start = (y += 10)
+    pair(l, v, options)
+    const end = y
+    ctx.fillStyle = '#E7F2ED'; ctx.fillRect(M - 16, start + 6, W - 2 * M + 32, end - start + 12)
+    y = start
+    pair(l, v, options)
+    y += 18
+  }
   rule()
   write('Thank you!', { x: W / 2, align: 'center', size: 22, weight: 700, color: '#0F6B58' })
   return { width: W, height: Math.ceil(y + 36) }

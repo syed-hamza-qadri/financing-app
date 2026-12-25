@@ -68,6 +68,7 @@ async function load() {
   if (text === stamp) return false
   data = next
   stamp = text
+  if (data.shop) document.title = data.shop
   keep('cache', text)
   return true
 }
@@ -162,6 +163,7 @@ function serverScreen() {
 async function signInScreen(mine) {
   const status = await call('status')
   if (mine !== turn) return
+  if (status.shop) document.title = status.shop
   const hero = h('div', { class: 'hero' }, h('b', {}, status.shop || 'Cloth Financing'), h('span', {}, status.needsSetup ? 'Set up your shop, only once' : 'Sign in to see your account'))
   const username = input({ required: true, autocomplete: 'username', autocapitalize: 'none' })
   const password = input({ type: 'password', required: true, autocomplete: status.needsSetup ? 'new-password' : 'current-password' })
