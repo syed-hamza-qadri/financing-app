@@ -6,7 +6,6 @@ const root = document.getElementById('app')
 const main = h('main', { class: 'page' })
 let bar = null
 let data = null
-let stamp = ''
 let loadedAt = 0
 let latest = 0
 let turn = 0
@@ -61,15 +60,13 @@ function navBar(route) {
 async function load() {
   const request = ++latest
   const token = session.token
-  const next = await call(session.role === 'a' ? 'data' : 'me')
+  const next = await call(session.role === 'a' ? 'data' : 'me', { rev: data?.rev })
   if (request !== latest || token !== session.token) return false
   loadedAt = Date.now()
-  const text = JSON.stringify(next)
-  if (text === stamp) return false
+  if (next.same) return false
   data = next
-  stamp = text
   if (data.shop) document.title = data.shop
-  keep('cache', text)
+  keep('cache', JSON.stringify(next))
   return true
 }
 
@@ -107,7 +104,7 @@ async function render() {
     if (native() && !server()) return show(serverScreen(), { slim: true })
     if (!session.token) return await signInScreen(mine)
     if (!data) {
-      try { stamp = localStorage.getItem('cache') || ''; data = stamp ? JSON.parse(stamp) : null } catch { data = null }
+      try { data = JSON.parse(localStorage.getItem('cache')) } catch { data = null }
     }
     // Show what we already have at once, then quietly check for anything newer.
     if (data) { draw(); if (Date.now() - loadedAt > 10000) await refresh(); return }
@@ -138,8 +135,8 @@ async function refresh() {
   if (document.hidden) return
   try {
     if (first === 'c' && second) {
-      const next = await call('link', { link: second })
-      if (parts()[1] !== second || JSON.stringify(next) === JSON.stringify(shared.data)) return
+      const next = await call('link', { link: second, rev: shared.link === second ? shared.data.rev : undefined })
+      if (parts()[1] !== second || next.same) return
       shared = { link: second, data: next }
       return drawShared(second, third)
     }
@@ -186,7 +183,7 @@ async function signInScreen(mine) {
     : form(submit, field('Name', username), field('Password', password), button('Sign in', null, '', 'submit'), h('p', { class: 'muted' }, 'Customers: use the name and password the shop gave you.'))))
 }
 
-const forget = () => { data = null; stamp = ''; loadedAt = 0; latest++ }
+const forget = () => { data = null; loadedAt = 0; latest++ }
 window.addEventListener('hashchange', () => render())
 window.addEventListener('signedout', () => { forget(); keep('cache', ''); history.replaceState(null, '', '#/'); render() })
 document.addEventListener('visibilitychange', () => refresh())

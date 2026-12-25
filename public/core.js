@@ -14,7 +14,9 @@ export function h(tag, props = {}, ...children) {
 }
 
 export const money = (n) => `Rs ${Number(n || 0).toLocaleString('en-US')}`
-export const day = (d) => (d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '')
+// Building a date formatter is slow, so one of each is made and reused.
+const days = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+export const day = (d) => (d ? days.format(new Date(d)) : '')
 export const sum = (list, pick) => list.reduce((total, item) => total + pick(item), 0)
 /** balance > 0: the customer still owes. balance < 0: the shop holds their advance. */
 export const balanceLabel = (balance) => (balance > 0 ? 'Remaining to pay' : balance < 0 ? 'Advance credit' : 'All clear')

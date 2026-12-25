@@ -4,14 +4,27 @@ import { saleReceipt, paymentReceipt, statementPaper, openPaper, whatsapp, saveF
 
 const METHODS = ['Cash', 'Bank', 'Easypaisa', 'JazzCash'].map((m) => [m, m])
 let data, reload
-export function useData(next, refresh) { data = next; reload = refresh }
+let customersById = new Map(), salesBy = new Map(), paymentsBy = new Map()
+const byCustomer = (list) => {
+  const map = new Map()
+  for (const row of list) map.get(row.customer_id)?.push(row) || map.set(row.customer_id, [row])
+  return map
+}
+export function useData(next, refresh) {
+  reload = refresh
+  if (next === data) return
+  data = next
+  customersById = new Map(data.customers.map((c) => [c.id, c]))
+  salesBy = byCustomer(data.sales)
+  paymentsBy = byCustomer(data.payments)
+}
 
 const go = (hash) => { location.hash = hash }
 const loadPhoto = (productId) => call('photo', { productId })
 const thumb = (p) => picture(p.id, p.name, p.photo_version, loadPhoto)
-const customer = (id) => data.customers.find((c) => c.id === Number(id))
-const salesOf = (id) => data.sales.filter((s) => s.customer_id === id)
-const paymentsOf = (id) => data.payments.filter((p) => p.customer_id === id)
+const customer = (id) => customersById.get(Number(id))
+const salesOf = (id) => salesBy.get(id) || []
+const paymentsOf = (id) => paymentsBy.get(id) || []
 /** Real sales only, without balances brought over from before the app. */
 const goods = () => data.sales.filter((s) => s.items.length)
 const balance = (id) => sum(salesOf(id), (s) => s.total) - sum(paymentsOf(id), (p) => p.amount)
@@ -27,7 +40,8 @@ function dueOrders() {
   }).sort((a, b) => a.s.due_date.localeCompare(b.s.due_date))
 }
 const remind = (c, amount, due) => whatsapp(c.phone, `Assalam o Alaikum ${c.name},\nA friendly reminder from ${data.shop}: ${money(amount)} is remaining${due ? ` (due ${day(due)})` : ''}.\nThank you!`)
-const month = (d) => new Date(d).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
+const months = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' })
+const month = (d) => months.format(new Date(d))
 const act = async (action, body, message, next) => {
   const result = await call(action, body)
   if (next) history.replaceState(null, '', next)
@@ -49,6 +63,7 @@ function home() {
   const pending = sum(data.customers, (c) => Math.max(0, balance(c.id)))
   const credit = sum(data.customers, (c) => Math.max(0, -balance(c.id)))
   const low = data.products.flatMap((p) => p.variants.filter((v) => v.stock <= 2).map((v) => ({ p, v })))
+  const owed = dueOrders()
   return [
     top(data.shop, now),
     h('div', { class: 'hero' }, h('span', {}, 'Sales this month'), h('b', {}, money(sum(sales, (s) => s.total))), h('span', {}, `${sales.length} ${sales.length === 1 ? 'sale' : 'sales'} · profit ${money(profit(sales))}`)),
@@ -56,7 +71,7 @@ function home() {
       stat('Received this month', money(sum(data.payments.filter((p) => month(p.created_at) === now), (p) => p.amount)), 'mint'),
       stat('Pending balance', money(pending), 'cream'), stat('Customer advance held', money(credit), 'lav'), stat('Customers', data.customers.length, 'rose')),
     h('div', { class: 'wrap' }, h('a', { class: 'btn gold', href: '#/new' }, '+ New sale'), h('a', { class: 'btn ghost', href: '#/item/new' }, '+ Add cloth'), h('a', { class: 'btn ghost', href: '#/customer/new' }, '+ Add customer'), button('Refresh', reload, 'ghost')),
-    dueOrders().length > 0 && h('div', { class: 'card rose' }, h('strong', {}, `Payments due (${dueOrders().length})`), dueOrders().slice(0, 8).map(({ c, s, left }) => h('div', { class: 'row' },
+    owed.length > 0 && h('div', { class: 'card rose' }, h('strong', {}, `Payments due (${owed.length})`), owed.slice(0, 8).map(({ c, s, left }) => h('div', { class: 'row' },
       h('a', { class: 'grow', href: `#/customer/${c.id}` }, h('strong', {}, c.name), h('span', { class: 'muted' }, `${orderName(s)} · due ${day(s.due_date)}`)),
       h('div', { class: 'end' }, money(left)), button('Remind', () => remind(c, left, s.due_date), 'ghost small')))),
     low.length > 0 && h('div', { class: 'card cream' }, h('strong', {}, 'Low stock'), low.slice(0, 8).map(({ p, v }) => h('a', { class: 'row', href: `#/item/${p.id}` }, h('span', { class: 'grow' }, `${p.name} (${v.label})`), h('b', {}, `${v.stock} left`)))),
@@ -66,7 +81,20 @@ function home() {
 }
 
 function sales() {
-  return [top('All sales', `${goods().length} in total`, '#/more'), goods().length ? h('div', { class: 'grid' }, goods().map(saleRow)) : empty('No sales yet.')]
+  const view = searchable('Search by customer, cloth or number', goods(),
+    (s, q) => `#${s.id} ${customer(s.customer_id)?.name} ${customer(s.customer_id)?.phone} ${s.items.map((i) => i.name).join(' ')} ${s.status}`.toLowerCase().includes(q),
+    saleRow, 'No sales found.')
+  return [top('All sales', `${goods().length} in total`, '#/more'), goods().length ? [view.search, view.list] : empty('No sales yet.')]
+}
+
+const PAGE = 40
+const shownCount = {}
+/** Draws a long list a page at a time, so thousands of records stay quick. */
+function paged(key, items, draw, list, nothing) {
+  const count = shownCount[key] || PAGE
+  const more = () => button(`Show more (${items.length - count} left)`, () => { shownCount[key] = count + PAGE; paged(key, items, draw, list, nothing) }, 'ghost')
+  list.replaceChildren(...(items.length ? items.slice(0, count).map(draw) : [empty(nothing)]), ...(items.length > count ? [more()] : []))
+  return list
 }
 
 /** A list that filters as you type, without redrawing the search box. */
@@ -76,10 +104,9 @@ function searchable(placeholder, items, matches, draw, nothing) {
   const search = input({ type: 'search', placeholder, 'aria-label': placeholder, value: searches[placeholder] || '' })
   const show = () => {
     searches[placeholder] = search.value
-    const found = items.filter((i) => matches(i, search.value.trim().toLowerCase()))
-    list.replaceChildren(...(found.length ? found.map(draw) : [empty(nothing)]))
+    paged(placeholder, items.filter((i) => matches(i, search.value.trim().toLowerCase())), draw, list, nothing)
   }
-  search.addEventListener('input', show)
+  search.addEventListener('input', () => { shownCount[placeholder] = PAGE; show() })
   show()
   return { search, list, show }
 }
@@ -108,7 +135,11 @@ function categories() {
     form(() => act('addCategory', { name: name.value }, 'Category added'), field('New category', name), button('Add category', null, '', 'submit')),
     data.categories.length ? card(data.categories.map((c) => h('div', { class: 'row' }, h('strong', { class: 'grow' }, c.name),
       h('span', { class: 'muted' }, ((n) => `${n} ${n === 1 ? 'item' : 'items'}`)(data.products.filter((p) => p.category === c.name).length)),
-      button('Delete', () => act('deleteCategory', { id: c.id }), 'danger small')))) : empty('Add your first category.')]
+      button('Rename', async () => {
+        const next = window.prompt('New name for this category', c.name)?.trim()
+        if (next && next !== c.name) await act('renameCategory', { id: c.id, name: next }, 'Category renamed')
+      }, 'ghost small'),
+      button('Delete', async () => { if (confirm(`Delete the category ${c.name}?`)) await act('deleteCategory', { id: c.id }, 'Deleted') }, 'danger small')))) : empty('Add your first category.')]
 }
 
 function itemForm(id) {
@@ -178,16 +209,41 @@ function itemForm(id) {
     }, 'danger'))]
 }
 
-function newSale(customerId) {
-  if (!data.customers.length || !data.products.length) {
-    return [top('New sale', '', '#/'), card(h('p', {}, 'Add at least one cloth item and one customer first.'), h('a', { class: 'btn', href: '#/item/new' }, 'Add cloth'), h('a', { class: 'btn ghost', href: '#/customer/new' }, 'Add customer'))]
+const lineTotal = (l) => (l.price + (l.stitched ? l.stitchPrice : 0)) * l.qty - Math.round((l.price * l.qty * l.discountPct) / 100)
+const findSize = (variantId) => {
+  for (const p of data.products) {
+    const v = p.variants.find((x) => x.id === variantId)
+    if (v) return { p, v }
   }
+  return {}
+}
+
+/** Makes a new bill, or corrects the one passed in. Every line on the bill can be changed in place. */
+function billForm(customerId, editing) {
   const requestId = newId()
-  const who = select({ value: customerId || '', required: true }, [['', 'Choose customer'], ...[...data.customers].map((c) => [c.id, `${c.name} · ${c.phone}`])])
-  const lines = []
+  const before = editing?.items || []
+  const lines = before.map((i) => {
+    const { p } = findSize(i.variant_id)
+    return { itemId: i.id, variantId: i.variant_id, name: i.name, label: i.label, qty: i.qty, stitched: i.stitched, discountPct: i.discount_pct, price: i.price,
+      stitchPrice: i.stitched ? i.stitch_price : p?.stitch_price || 0, maxDiscount: Math.max(p?.max_discount || 0, i.discount_pct) }
+  })
+  /** Pieces that can be on this bill: what is on the shelf, plus what this order already holds. */
+  const available = (variantId) => (findSize(variantId).v?.stock || 0) + sum(before.filter((i) => i.variant_id === variantId), (i) => i.qty)
+
+  const who = select({ value: customerId || '', required: true }, [['', 'Choose customer'], ...data.customers.map((c) => [c.id, `${c.name} · ${c.phone}`])])
+  const find = input({ type: 'search', placeholder: 'Type a name or number', autocomplete: 'off' })
+  find.addEventListener('input', () => {
+    const q = find.value.trim().toLowerCase()
+    const found = data.customers.filter((c) => `${c.name} ${c.phone}`.toLowerCase().includes(q))
+    who.replaceChildren(...[{ id: '', text: q ? `${found.length} found, choose one` : 'Choose customer' }, ...found.map((c) => ({ id: c.id, text: `${c.name} · ${c.phone}` }))]
+      .map((o) => h('option', { value: o.id }, o.text)))
+    if (q && found.length === 1) who.value = found[0].id
+    drawSummary()
+  })
   const cart = h('div', { style: 'display:flex;flex-direction:column;gap:8px' })
 
-  const item = select({ value: data.products[0].id }, data.products.map((p) => [p.id, `${p.name} (${p.category})`]))
+  const hasCloth = data.products.length > 0
+  const item = select({ value: data.products[0]?.id }, data.products.map((p) => [p.id, `${p.name} (${p.category})`]))
   const sizeBox = h('div'), photoBox = h('div'), priceText = h('p', { class: 'muted' })
   const qty = numberInput({ value: 1, min: 1, required: false })
   const stitched = input({ type: 'checkbox' })
@@ -197,9 +253,8 @@ function newSale(customerId) {
   const current = () => product().variants.find((v) => v.id === Number(size.value))
   const price = () => {
     const p = product(), v = current()
-    const gross = (v.price + (stitched.checked ? p.stitch_price : 0)) * Number(qty.value || 0)
-    const off = Math.round(v.price * Number(qty.value || 0) * Number(discount.value || 0) / 100)
-    priceText.textContent = `Price ${money(v.price)}${stitched.checked ? ` + stitching ${money(p.stitch_price)}` : ''} · ${v.stock} in stock · discount up to ${p.max_discount}% · this item ${money(gross - off)}`
+    const line = { price: v.price, stitchPrice: p.stitch_price, stitched: stitched.checked, qty: Number(qty.value || 0), discountPct: Number(discount.value || 0) }
+    priceText.textContent = `Price ${money(v.price)}${stitched.checked ? ` + stitching ${money(p.stitch_price)}` : ''} · ${v.stock} in stock · discount up to ${p.max_discount}% · this item ${money(lineTotal(line))}`
   }
   const pickItem = () => {
     size = select({ value: product().variants[0]?.id }, product().variants.map((v) => [v.id, `${v.label} · ${money(v.price)}`]))
@@ -215,52 +270,119 @@ function newSale(customerId) {
   const summary = h('div', { style: 'display:flex;flex-direction:column;gap:6px' })
   const advance = numberInput({ value: 0, required: false })
   const method = select({ value: 'Cash' }, METHODS)
-  const due = input({ type: 'date' })
-  const grand = () => sum(lines, (l) => l.total)
-  const drawSummary = () => {
-    const earlier = who.value ? balance(Number(who.value)) : 0
-    const after = earlier + grand() - Number(advance.value || 0)
-    summary.replaceChildren(total('This bill', money(grand()), true), total('Paid now', money(advance.value)),
-      ...(who.value ? [total(earlier < 0 ? 'Advance already held' : 'Earlier remaining', money(Math.abs(earlier))),
+  const due = input({ type: 'date', value: editing?.due_date || '' })
+  const grand = () => sum(lines, lineTotal)
+  function drawSummary() {
+    const id = editing ? editing.customer_id : Number(who.value)
+    const earlier = id ? balance(id) - (editing?.total || 0) : 0
+    const paid = editing ? 0 : Number(advance.value || 0)
+    const after = earlier + grand() - paid
+    summary.replaceChildren(total('This bill', money(grand()), true), ...(editing ? [] : [total('Paid now', money(paid))]),
+      ...(id ? [total(earlier < 0 ? 'Advance already held' : editing ? 'Other balance' : 'Earlier remaining', money(Math.abs(earlier))),
         total(after < 0 ? 'Advance left after this bill' : 'Total remaining after this bill', money(Math.abs(after)), true)] : []))
   }
   who.addEventListener('change', drawSummary)
-  const drawCart = () => {
-    cart.replaceChildren(...lines.map((l) => h('div', { class: 'card mint' }, h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('strong', {}, l.name), h('span', { class: 'muted' }, `${l.label} × ${l.qty} · ${l.stitched ? 'Stitched' : 'Unstitched'}${l.discountPct ? ` · ${l.discountPct}% off` : ''}`)),
-      h('div', { class: 'end' }, money(l.total)), button('✕', () => { lines.splice(lines.indexOf(l), 1); drawCart() }, 'danger small')))))
+
+  const lineCard = (l) => {
+    const amount = h('div', { class: 'end' }, money(lineTotal(l)))
+    const count = numberInput({ value: l.qty, min: 1, required: false })
+    const off = numberInput({ value: l.discountPct, max: l.maxDiscount, required: false })
+    const sew = input({ type: 'checkbox' })
+    sew.checked = l.stitched
+    const change = () => {
+      l.qty = Number(count.value || 0); l.discountPct = Number(off.value || 0); l.stitched = sew.checked
+      amount.textContent = money(lineTotal(l))
+      drawSummary()
+    }
+    for (const el of [count, off, sew]) el.addEventListener('input', change)
+    return h('div', { class: 'card mint' },
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, h('strong', {}, l.name), h('span', { class: 'muted' }, `${l.label} · ${money(l.price)} each`)), amount,
+        button('✕', () => { lines.splice(lines.indexOf(l), 1); drawCart() }, 'danger small')),
+      h('div', { class: 'two' }, field('Pieces', count), field('Discount %', off)),
+      h('label', { class: 'check' }, sew, l.stitchPrice ? `Stitched (+ ${money(l.stitchPrice)} each)` : 'Stitched by tailor'))
+  }
+  function drawCart() {
+    cart.replaceChildren(...lines.map(lineCard))
     drawSummary()
   }
   advance.addEventListener('input', drawSummary)
 
+  /** Says what is wrong with the bill, in words, before it is sent. */
+  const check = () => {
+    for (const l of lines) {
+      if (!Number.isInteger(l.qty) || l.qty < 1) throw new Error(`${l.name}: enter the number of pieces`)
+      if (!Number.isInteger(l.discountPct) || l.discountPct < 0 || l.discountPct > l.maxDiscount) throw new Error(`${l.name}: discount can be 0 to ${l.maxDiscount}%`)
+      const most = available(l.variantId)
+      if (sum(lines.filter((x) => x.variantId === l.variantId), (x) => x.qty) > most) throw new Error(`${l.name} (${l.label}): only ${most} in stock`)
+    }
+  }
   const add = () => {
     const p = product(), v = current(), n = Number(qty.value), pct = Number(discount.value || 0)
     if (!Number.isInteger(n) || n < 1) throw new Error('Enter the quantity')
     if (!Number.isInteger(pct) || pct < 0 || pct > p.max_discount) throw new Error(`Discount can be 0 to ${p.max_discount}%`)
-    const already = sum(lines.filter((l) => l.variantId === v.id), (l) => l.qty)
-    if (n + already > v.stock) throw new Error(`Only ${v.stock} in stock`)
-    const off = Math.round(v.price * n * pct / 100)
-    lines.push({ variantId: v.id, name: p.name, label: v.label, qty: n, stitched: stitched.checked, discountPct: pct, total: (v.price + (stitched.checked ? p.stitch_price : 0)) * n - off })
+    const most = available(v.id)
+    if (n + sum(lines.filter((l) => l.variantId === v.id), (l) => l.qty) > most) throw new Error(`Only ${most} in stock`)
+    lines.push({ variantId: v.id, name: p.name, label: v.label, qty: n, stitched: stitched.checked, discountPct: pct, price: v.price, stitchPrice: p.stitch_price, maxDiscount: p.max_discount })
     qty.value = 1; discount.value = 0; stitched.checked = false
     price(); drawCart()
   }
-  pickItem(); drawCart()
+  if (hasCloth) pickItem()
+  drawCart()
 
-  return [top('New sale', 'Prices and totals are filled in for you', '#/'), form(async () => {
-    if (!lines.length) throw new Error('Press "Add to bill" first')
-    const result = await call('createSale', { requestId, customerId: who.value, advance: Number(advance.value || 0), method: method.value, dueDate: due.value,
-      lines: lines.map(({ variantId, qty, stitched, discountPct }) => ({ variantId, qty, stitched, discountPct })) })
+  const wanted = () => lines.map(({ itemId, variantId, qty, stitched, discountPct }) => ({ itemId, variantId, qty, stitched, discountPct }))
+  const picker = hasCloth && [h('div', { class: 'row' }, photoBox, h('div', { class: 'grow' }, field('Cloth', item))), sizeBox,
+    h('div', { class: 'two' }, field('Quantity', qty), field('Discount (%)', discount)),
+    h('label', { class: 'check' }, stitched, 'Stitched by tailor'), priceText, button('Add to bill', add, 'gold')]
+
+  return [top(editing ? `Edit order #${editing.id}` : 'New sale', editing ? customer(editing.customer_id).name : 'Prices and totals are filled in for you', editing ? `#/sale/${editing.id}` : '#/'), form(async () => {
+    if (!lines.length) throw new Error(editing ? 'Keep at least one cloth, or delete the sale' : 'Press "Add to bill" first')
+    check()
+    if (editing) return act('updateSale', { id: editing.id, dueDate: due.value, lines: wanted() }, 'Order updated', `#/sale/${editing.id}`)
+    const result = await call('createSale', { requestId, customerId: who.value, advance: Number(advance.value || 0), method: method.value, dueDate: due.value, lines: wanted() })
     history.replaceState(null, '', `#/sale/${result.id}`)
     await reload()
     toast('Sale saved')
   },
-  field('Customer', who), h('h2', {}, 'Add cloth to the bill'),
-  h('div', { class: 'row' }, photoBox, h('div', { class: 'grow' }, field('Cloth', item))), sizeBox,
-  h('div', { class: 'two' }, field('Quantity', qty), field('Discount (%)', discount)),
-  h('label', { class: 'check' }, stitched, 'Stitched by tailor'), priceText, button('Add to bill', add, 'gold'),
-  h('h2', {}, 'Bill'), cart, summary,
-  h('div', { class: 'two' }, field('Money received now (Rs)', advance), field('Paid by', method)), field('Due date (optional)', due),
-  button('Save sale', null, '', 'submit'))]
+  !editing && [data.customers.length > 8 && field('Find customer', find), field('Customer', who)],
+  editing && h('p', { class: 'muted' }, 'Change pieces, discount or stitching, remove a cloth or add one. Items already on the order keep the price they were sold at. To correct money received, edit that payment in the customer account.'),
+  h('h2', {}, editing ? 'On this order' : 'Add cloth to the bill'),
+  editing ? [cart, h('h2', {}, 'Add more cloth'), picker] : [picker, h('h2', {}, 'Bill'), cart],
+  summary,
+  !editing && h('div', { class: 'two' }, field('Money received now (Rs)', advance), field('Paid by', method)), field('Due date (optional)', due),
+  button(editing ? 'Save changes' : 'Save sale', null, '', 'submit'))]
+}
+
+function newSale(customerId) {
+  if (!data.customers.length || !data.products.length) {
+    return [top('New sale', '', '#/'), card(h('p', {}, 'Add at least one cloth item and one customer first.'), h('a', { class: 'btn', href: '#/item/new' }, 'Add cloth'), h('a', { class: 'btn ghost', href: '#/customer/new' }, 'Add customer'))]
+  }
+  return billForm(customerId)
+}
+
+function editSale(id) {
+  const s = data.sales.find((x) => x.id === Number(id))
+  if (!s) return [top('Sale not found', '', '#/')]
+  if (s.items.length) return billForm(s.customer_id, s)
+  const amount = numberInput({ min: 1, value: s.total })
+  const due = input({ type: 'date', value: s.due_date })
+  return [top('Edit previous balance', customer(s.customer_id).name, `#/sale/${s.id}`), form(async () => {
+    await act('updateOldBalance', { id: s.id, amount: Number(amount.value), dueDate: due.value }, 'Saved', `#/sale/${s.id}`)
+  }, field('Amount they owed (Rs)', amount), field('Due date (optional)', due), button('Save changes', null, '', 'submit'))]
+}
+
+/** Corrects a payment, or a money return, that was typed wrongly. */
+function editEntry(id) {
+  const p = data.payments.find((x) => x.id === Number(id))
+  if (!p) return [top('Entry not found', '', '#/customers')]
+  const c = customer(p.customer_id)
+  const was = new Date(p.created_at).toLocaleDateString('en-CA')
+  const amount = numberInput({ min: 1, value: Math.abs(p.amount) })
+  const method = select({ value: p.method }, METHODS)
+  const note = input({ maxlength: 120, value: p.note })
+  const date = input({ type: 'date', required: true, value: was, max: new Date().toLocaleDateString('en-CA') })
+  return [top(p.amount < 0 ? 'Edit money returned' : 'Edit payment', c.name, `#/customer/${c.id}`), form(async () => {
+    await act('updatePayment', { id: p.id, amount: Number(amount.value), method: method.value, note: note.value, date: date.value === was ? '' : date.value }, 'Saved', `#/customer/${c.id}`)
+  }, field('Amount (Rs)', amount), field('Date', date), field('Paid by', method), field('Note (optional)', note), button('Save changes', null, '', 'submit'))]
 }
 
 function sale(id) {
@@ -271,14 +393,14 @@ function sale(id) {
   const state = paidByOrder(salesOf(c.id), paymentsOf(c.id)).get(s.id)
   const old = !s.items.length
   const status = select({ value: s.status }, ['With tailor', 'Ready', 'Delivered'].map((x) => [x, x]))
-  status.addEventListener('change', () => act('setStatus', { id: s.id, status: status.value }, 'Status updated').catch((e) => toast(e.message)))
+  status.addEventListener('change', () => act('setStatus', { id: s.id, status: status.value }, 'Status updated').catch((e) => { status.value = s.status; toast(e.message) }))
   return [top(old ? 'Previous balance' : `Receipt #${s.id}`, `${c.name} · ${day(s.created_at)}`, '#/'),
     card(old && h('p', { class: 'muted' }, 'Money owed from before this app was used.'), s.items.map((i) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('strong', {}, i.name), h('span', { class: 'muted' }, `${i.label} × ${i.qty} · ${i.stitched ? 'Stitched' : 'Unstitched'}${i.discount ? ` · discount ${money(i.discount)}` : ''}`), h('div', { class: 'muted' }, `Your profit: ${money(i.total - (i.cost + i.tailor_cost) * i.qty)}`)), h('div', { class: 'end' }, money(i.total)))),
       total('Total', money(s.total), true), !old && total('Received with this order', money(advance)), total(old ? 'Paid' : 'Paid on this order', money(state.paid)), total(old ? 'Left to pay' : 'Left on this order', money(state.left)),
       total(`Customer account: ${balanceLabel(balance(c.id))}`, money(Math.abs(balance(c.id)))),
       s.due_date && total('Due date', day(s.due_date))),
     !old && card(field('Order status', status)),
-    h('div', { class: 'wrap' }, button('Receipt: send or download', () => openPaper(saleReceipt(accountOf(c), s), { phone: c.phone })), h('a', { class: 'btn ghost', href: `#/customer/${c.id}` }, 'Open account'),
+    h('div', { class: 'wrap' }, button('Receipt: send or download', () => openPaper(saleReceipt(accountOf(c), s), { phone: c.phone })), h('a', { class: 'btn ghost', href: `#/editsale/${s.id}` }, old ? 'Edit balance' : 'Edit order'), h('a', { class: 'btn ghost', href: `#/customer/${c.id}` }, 'Open account'),
       button(old ? 'Delete this balance' : 'Delete sale', async () => {
         if (confirm(old ? 'Delete this previous balance?' : 'Delete this sale? Stock goes back and its advance is removed.')) await act('deleteSale', { id: s.id }, old ? 'Deleted' : 'Sale deleted', `#/customer/${c.id}`)
       }, 'danger'))]
@@ -327,12 +449,12 @@ function ledger(id) {
       h('div', { class: 'wrap' }, button('Share login', () => share(login()), 'small'),
         button('Reset password to phone number', async () => { if (confirm(`Reset the password for ${c.name}?`)) await act('resetPassword', { id: c.id }, 'Password reset') }, 'ghost small'))),
     !mine.length && !paid.length && button('Delete customer', async () => { if (confirm(`Delete ${c.name}?`)) await act('deleteCustomer', { id: c.id }, 'Customer deleted', '#/customers') }, 'danger'),
-    h('h2', {}, 'Orders'), mine.length ? h('div', { class: 'grid' }, mine.map(saleRow)) : empty('No orders yet.'),
-    h('h2', {}, 'Account statement'), mine.length || paid.length ? card(statement(mine, paid).map((e) => h('div', { class: 'row line' },
+    h('h2', {}, 'Orders'), mine.length ? paged(`orders${c.id}`, mine, saleRow, h('div', { class: 'grid' })) : empty('No orders yet.'),
+    h('h2', {}, 'Account statement'), mine.length || paid.length ? paged(`statement${c.id}`, statement(mine, paid), (e) => h('div', { class: 'row line' },
       h('div', { class: 'grow' }, h('strong', {}, e.title), h('span', { class: 'muted' }, [day(e.at), e.payment?.method, e.payment?.note].filter(Boolean).join(' · ')),
-        e.payment && h('div', { class: 'wrap' }, button('Receipt', () => openPaper(paymentReceipt(accountOf(c), e.payment), { phone: c.phone }), 'ghost small'), button('Delete', async () => { if (confirm(`Delete this entry of ${money(Math.abs(e.payment.amount))}?`)) await act('deletePayment', { id: e.id }, 'Deleted') }, 'danger small'))),
+        e.payment && h('div', { class: 'wrap' }, button('Receipt', () => openPaper(paymentReceipt(accountOf(c), e.payment), { phone: c.phone }), 'ghost small'), h('a', { class: 'btn ghost small', href: `#/entry/${e.id}` }, 'Edit'), button('Delete', async () => { if (confirm(`Delete this entry of ${money(Math.abs(e.payment.amount))}?`)) await act('deletePayment', { id: e.id }, 'Deleted') }, 'danger small'))),
       h('div', { class: `end ${e.change < 0 ? 'good' : ''}` }, `${e.change < 0 ? '−' : '+'} ${money(Math.abs(e.change))}`,
-        h('small', {}, e.balance < 0 ? `Credit ${money(-e.balance)}` : `Remaining ${money(e.balance)}`))))) : empty('No orders or payments yet.')]
+        h('small', {}, e.balance < 0 ? `Credit ${money(-e.balance)}` : `Remaining ${money(e.balance)}`))), h('div', { class: 'card' })) : empty('No orders or payments yet.')]
 }
 
 function oldBalance(id) {
@@ -381,8 +503,9 @@ function recordsFile() {
   const cell = (v) => `"${String(typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`
   const rows = [['Customer', 'Phone', 'Date', 'Entry', 'Details', 'Billed', 'Received', 'Balance after']]
   for (const c of data.customers) {
+    const bills = new Map(salesOf(c.id).map((s) => [s.id, s]))
     for (const e of statement(salesOf(c.id), paymentsOf(c.id)).reverse()) {
-      const sale = !e.payment && salesOf(c.id).find((s) => s.id === e.id)
+      const sale = !e.payment && bills.get(e.id)
       const details = e.payment ? [e.payment.method, e.payment.note].filter(Boolean).join(' · ') : sale.items.map((i) => `${i.name} (${i.label}) × ${i.qty}`).join(', ')
       rows.push([c.name, c.phone, new Date(e.at).toLocaleDateString('en-CA'), e.title, details, e.payment ? '' : e.change, e.payment ? e.payment.amount : '', e.balance])
     }
@@ -391,7 +514,11 @@ function recordsFile() {
 }
 
 function reports() {
-  const months = [...new Set(goods().map((s) => month(s.created_at)))]
+  const byMonth = new Map()
+  for (const s of goods()) {
+    const m = month(s.created_at)
+    byMonth.get(m)?.push(s) || byMonth.set(m, [s])
+  }
   const items = new Map()
   for (const i of data.sales.flatMap((s) => s.items)) {
     const row = items.get(i.name) || { qty: 0, amount: 0, profit: 0 }
@@ -403,8 +530,7 @@ function reports() {
     h('div', { class: 'stats' }, stat('All sales', money(sum(goods(), (s) => s.total)), 'mint'), stat('All profit', money(profit(data.sales)), 'lav'),
       stat('All received', money(sum(data.payments, (p) => p.amount)), 'cream'), stat('Stock value (at cost)', money(value), 'rose')),
     button('Download all records (Excel CSV)', () => saveFile(recordsFile(), `records-${new Date().toLocaleDateString('en-CA')}.csv`), 'ghost'),
-    h('h2', {}, 'By month'), months.length ? card(months.map((m) => {
-      const list = goods().filter((s) => month(s.created_at) === m)
+    h('h2', {}, 'By month'), byMonth.size ? card([...byMonth].map(([m, list]) => {
       return h('div', { class: 'row' }, h('div', { class: 'grow' }, h('strong', {}, m), h('span', { class: 'muted' }, `${list.length} ${list.length === 1 ? 'sale' : 'sales'}`)), h('div', { class: 'end' }, money(sum(list, (s) => s.total)), h('small', {}, `profit ${money(profit(list))}`)))
     })) : empty('No sales yet.'),
     h('h2', {}, 'By cloth'), items.size ? card([...items].sort((a, b) => b[1].amount - a[1].amount).map(([name, r]) =>
@@ -460,8 +586,8 @@ function calculator() {
     h('div', { class: 'keys' }, keys.map((k) => h('button', { class: k === '=' ? 'eq' : /[C⌫÷×+-]/.test(k) ? 'op' : '', 'aria-label': k === '⌫' ? 'Delete' : k, onclick: () => press(k) }, k)))]
 }
 
-export const screens = { '': home, sales, catalog, categories, item: itemForm, new: newSale, sale, customers, edit: customerForm, pay: payment, old: oldBalance, reports, more, calc: calculator, settings,
+export const screens = { '': home, sales, catalog, categories, item: itemForm, new: newSale, sale, editsale: editSale, entry: editEntry, customers, edit: customerForm, pay: payment, old: oldBalance, reports, more, calc: calculator, settings,
   customer: (id) => (id === 'new' ? customerForm() : ledger(id)) }
-export const narrow = new Set(['item', 'new', 'sale', 'edit', 'pay', 'old', 'calc', 'settings', 'categories', 'customer'])
+export const narrow = new Set(['item', 'new', 'sale', 'editsale', 'entry', 'edit', 'pay', 'old', 'calc', 'settings', 'categories', 'customer'])
 /** Screens that are safe to redraw when fresh data arrives, because nothing is being typed. */
 export const live = new Set(['', 'sales', 'sale', 'reports', 'more', 'customer'])

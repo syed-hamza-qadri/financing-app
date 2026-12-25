@@ -23,14 +23,18 @@ At vercel.com choose **Add New > Project**, pick the repository, and add two Env
 Press Deploy. Open the website, create your shop with the setup code.
 
 ## 4. Android app
-On GitHub: **Settings > Secrets and variables > Actions > Variables**, add `API_URL` with your website address
-(for example `https://your-shop.vercel.app`). Then **Actions > Build Android APK > Run workflow**.
-Download `Cloth-Financing.apk` from **Releases**. (Without `API_URL` the app asks for the address on first start.)
+Every push to `main` builds the APK (GitHub **Actions > Build Android APK**). Download `Cloth-Financing.apk` from **Releases**.
+The app opens https://saaq-cloth.vercel.app. To use another address, add the Actions variable `API_URL`
+under **Settings > Secrets and variables > Actions > Variables** and run the workflow again.
 
 ## Customers
 Add a name and number. Then in the customer's account:
 - **Share link** opens their account in a browser, no login.
 - **Share login** is for the app: name = their name, password = their phone number (they can change it).
+
+## Correcting mistakes
+
+The owner can edit an order (**Edit order**), a payment or money return (**Edit** in the statement), a previous balance, a customer, a cloth item and a category.
 
 ## Old balances and records
 

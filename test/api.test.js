@@ -104,3 +104,64 @@ test('shop flow and permissions', async () => {
   assert.equal(data.products[0].variants[0].stock, 5)
   assert.equal(data.sales.length, 0)
 })
+
+test('corrections keep stock, prices and balances right', async () => {
+  const db = await memoryDb()
+  let token
+  const call = (action, body = {}, as = token) => handle({ db, token: as, ip: '1', setupCode: 'code-123' }, { action, ...body })
+  token = (await call('setup', { code: 'code-123', shop: 'S', username: 'owner', password: 'password123' })).token
+  await call('addCategory', { name: 'Lawn' })
+  await assert.rejects(call('addCategory', { name: 'lawn' }), /already exists/)
+  const sizes = [{ label: 'S', cost: 100, price: 200, stock: 5 }]
+  await call('saveProduct', { name: 'Suit', category: 'Lawn', maxDiscount: 10, stitchPrice: 50, tailorCost: 40, variants: sizes })
+  const { id: customerId } = await call('saveCustomer', { name: 'Sana', phone: '0300 1112222' })
+  const read = () => call('data')
+  const stock = async () => (await read()).products[0].variants[0].stock
+  let data = await read()
+  const [product] = data.products, [size] = product.variants
+  assert.deepEqual(await call('data', { rev: data.rev }), { same: true })
+  const { id } = await call('createSale', { customerId, requestId: 'a', advance: 100, lines: [{ variantId: size.id, qty: 2 }] })
+  assert.equal((await call('data', { rev: data.rev })).same, undefined, 'a write must be noticed')
+
+  // A later price change does not reprice the order, and a removed size can still be edited.
+  await call('saveProduct', { id: product.id, name: 'Suit', category: 'Lawn', maxDiscount: 0, stitchPrice: 90, tailorCost: 60, variants: [{ ...size, price: 999, stock: 3, was: 3 }] })
+  let item = (await read()).sales[0].items[0]
+  await call('updateSale', { id, lines: [{ itemId: item.id, qty: 5, stitched: true, discountPct: 0 }] })
+  data = await read()
+  assert.deepEqual([data.sales[0].total, data.sales[0].status, data.products[0].variants[0].stock], [(200 + 90) * 5, 'With tailor', 0])
+  item = data.sales[0].items[0]
+  await assert.rejects(call('updateSale', { id, lines: [{ itemId: item.id, qty: 6 }] }), /not enough stock/)
+  await assert.rejects(call('updateSale', { id, lines: [{ itemId: item.id + 100, qty: 1 }] }), /changed/)
+  await assert.rejects(call('updateSale', { id, lines: [] }), /at least one/)
+  assert.equal(await stock(), 0, 'refused edits change nothing')
+  await call('updateSale', { id, lines: [{ itemId: item.id, qty: 1 }] })
+  assert.deepEqual([(await read()).sales[0].total, await stock()], [200, 4])
+
+  const paymentId = (await read()).payments[0].id
+  await call('updatePayment', { id: paymentId, amount: 300, method: 'Bank', note: 'typed wrong', date: '2026-01-02' })
+  let entry = (await read()).payments[0]
+  assert.deepEqual([entry.amount, entry.method, new Date(entry.created_at).getUTCFullYear()], [300, 'Bank', 2026])
+  await assert.rejects(call('updatePayment', { id: paymentId, amount: 1, date: '2999-01-01' }), /future/)
+  await call('addPayment', { customerId, amount: 100, refund: true, requestId: 'r' })
+  const returned = (await read()).payments[0].id
+  await assert.rejects(call('updatePayment', { id: returned, amount: 101 }), /advance credit/)
+  await assert.rejects(call('updatePayment', { id: paymentId, amount: 50 }), /Money was returned/)
+  await call('updatePayment', { id: returned, amount: 60 })
+  assert.equal((await read()).payments[0].amount, -60)
+
+  const { id: oldId } = await call('addOldBalance', { customerId, amount: 500, requestId: 'o' })
+  await call('updateOldBalance', { id: oldId, amount: 650, dueDate: '2026-02-01' })
+  assert.equal((await read()).sales.find((s) => s.id === oldId).total, 650)
+  await assert.rejects(call('updateSale', { id: oldId, lines: [{ variantId: size.id, qty: 1 }] }), /previous balance/)
+  await assert.rejects(call('updateOldBalance', { id, amount: 1 }), /order/)
+
+  const category = (await read()).categories[0].id
+  await call('renameCategory', { id: category, name: 'Summer' })
+  data = await read()
+  assert.equal(data.products[0].category, 'Summer')
+
+  const { token: sana } = await call('login', { username: 'sana', password: '03001112222' })
+  for (const action of ['updateSale', 'updatePayment', 'updateOldBalance', 'renameCategory']) {
+    await assert.rejects(call(action, {}, sana), /Not allowed/)
+  }
+})
