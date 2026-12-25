@@ -117,7 +117,7 @@ async function render() {
     drawn = null
     draw()
   } catch (error) {
-    if (mine !== turn || (!session.token && first !== 'c')) return
+    if (mine !== turn) return
     failed(error)
   }
 }
