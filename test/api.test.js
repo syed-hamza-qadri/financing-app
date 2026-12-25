@@ -82,6 +82,12 @@ test('shop flow and permissions', async () => {
   await rejects(call('addPayment', { customerId: a.id, amount: 1001, refund: true, requestId: 'back0' }, admin), /advance credit/)
   await call('addPayment', { customerId: a.id, amount: 1000, refund: true, requestId: 'back' }, admin)
   assert.equal(await balance(), 0)
+  // Deleting money that was already handed back would leave the books wrong, so it is refused.
+  const entries = (await call('data', {}, admin)).payments.filter((p) => p.amount > 0).sort((x, y) => y.amount - x.amount)
+  for (const p of entries.slice(1)) await call('deletePayment', { id: p.id }, admin).catch(() => {})
+  const left = (await call('data', {}, admin)).payments
+  assert.ok(left.reduce((sum, p) => sum + p.amount, 0) >= 0, 'returned money stays covered')
+  await rejects(call('deletePayment', { id: left.filter((p) => p.amount > 0).sort((x, y) => y.amount - x.amount)[0].id }, admin), /Money was returned/)
   const settings = await call('saveSettings', { shop: 'My Shop', username: 'owner', current: 'password123', phone: '0300 0000000', address: 'Karachi' }, admin)
   const seen = await call('link', { link: (await call('data', {}, settings.token)).customers.find((c) => c.id === b.id).link_token })
   assert.equal(seen.shopPhone, '0300 0000000')

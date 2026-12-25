@@ -36,6 +36,10 @@ Add a name and number. Then in the customer's account:
 
 On a customer's account, **Add old balance** records money owed from before the app. It is not counted as a sale, and payments clear it first. **Reports > Download all records** saves every bill and payment as a CSV file for Excel. It is a copy to keep, not something the app can load back.
 
+## User manual
+
+`docs/Cloth-Financing-User-Manual.pdf` covers the shop owner and the customer, with pictures.
+
 ## Receipts
 On a sale, a payment or a customer's statement you can send a WhatsApp message, or download/share a PDF or picture.
 

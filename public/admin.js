@@ -107,7 +107,7 @@ function categories() {
   return [top('Categories', 'Group your cloth your own way', '#/catalog'),
     form(() => act('addCategory', { name: name.value }, 'Category added'), field('New category', name), button('Add category', null, '', 'submit')),
     data.categories.length ? card(data.categories.map((c) => h('div', { class: 'row' }, h('strong', { class: 'grow' }, c.name),
-      h('span', { class: 'muted' }, `${data.products.filter((p) => p.category === c.name).length} items`),
+      h('span', { class: 'muted' }, ((n) => `${n} ${n === 1 ? 'item' : 'items'}`)(data.products.filter((p) => p.category === c.name).length)),
       button('Delete', () => act('deleteCategory', { id: c.id }), 'danger small')))) : empty('Add your first category.')]
 }
 
