@@ -4,7 +4,7 @@ import { ApiError } from '../lib/api.js'
 
 let db
 const database = () => {
-  if (!process.env.DATABASE_URL) throw new ApiError(500, 'DATABASE_URL is not set on the server')
+  if (!process.env.DATABASE_URL) throw new ApiError('DATABASE_URL is not set on the server', 500)
   return (db ||= connect(process.env.DATABASE_URL))
 }
 
