@@ -4,3 +4,8 @@ node_modules/
 mobile/www/
 mobile/android/
 _old_kotlin_app/
+*.p12
+*.pfx
+*.jks
+*.keystore
+password.txt

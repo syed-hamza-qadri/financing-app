@@ -23,7 +23,10 @@ At vercel.com choose **Add New > Project**, pick the repository, and add two Env
 Press Deploy. Open the website, create your shop with the setup code.
 
 ## 4. Android app
-Every push to `main` builds the APK (GitHub **Actions > Build Android APK**). Download `Cloth-Financing.apk` from **Releases**.
+Every push to `main` tests, builds, signs and publishes `Cloth-Financing-1.0.N.apk` under **Releases** (tag `v1.0.N`).
+If any step fails, nothing is released. It needs two repository secrets, `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`
+(**Settings > Secrets and variables > Actions**). Keep a private backup of the key file and password: without them,
+installed apps cannot be updated. To update a phone easily, add this repository's address in the Obtainium app.
 The app opens https://saaq-cloth.vercel.app. To use another address, add the Actions variable `API_URL`
 under **Settings > Secrets and variables > Actions > Variables** and run the workflow again.
 
@@ -54,4 +57,4 @@ On a sale, a payment or a customer's statement you can send a WhatsApp message, 
 - Keep the database string only in Vercel (or `.env`). Never commit it or send it in chat.
 - Anyone who has a customer's private link can see that account. Use **New link** or **Turn off** to stop it.
 - A phone number is an easy password to guess for people who know the customer. Ask customers to change it.
-- `mobile/debug.keystore` only signs the sideloaded APK, so keep the repository private.
+- Never commit a signing key or its password.

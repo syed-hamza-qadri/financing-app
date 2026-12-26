@@ -30,4 +30,7 @@ for splash in res.glob('drawable*/splash.png'):
     shutil.copy('icons/splash.png', splash)
 
 gradle = 'android/app/build.gradle'
-edit(gradle, 'versionCode 1', f'versionCode {int(os.environ.get("GITHUB_RUN_NUMBER", "1"))}')
+build = int(os.environ.get("GITHUB_RUN_NUMBER", "1"))
+edit(gradle, 'versionCode 1', f'versionCode {build}')
+# The same number as the release tag (v1.0.N), so update apps can tell which version is installed.
+edit(gradle, 'versionName "1.0"', f'versionName "{os.environ.get("VERSION") or f"1.0.{build}"}"')
