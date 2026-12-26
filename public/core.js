@@ -89,7 +89,7 @@ export function toast(message) {
   void box.offsetWidth
   box.className = 'show'
   clearTimeout(timer)
-  timer = setTimeout(() => { box.className = '' }, 3500)
+  timer = setTimeout(() => { box.className = 'hide' }, 3500)
 }
 
 export async function share(text) {
@@ -104,17 +104,57 @@ export async function share(text) {
 }
 
 // ---- small building blocks ----
-export const top = (title, sub, back, extra) => h('div', { class: 'top' },
-  back && h('button', { class: 'back', 'aria-label': 'Back', onclick: () => { location.hash = back } }, '‹'),
-  h('div', {}, h('h1', {}, title), sub && h('p', { class: 'muted' }, sub)), extra)
+const SVG = 'http://www.w3.org/2000/svg'
+const ICONS = {
+  home: 'M3 11.5 12 4l9 7.5M5.5 10v10h5v-6h3v6h5V10', plus: 'M12 5v14M5 12h14', people: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c1-4 4.5-6 8-6s7 2 8 6',
+  orders: 'M6 3h12v18l-3-2-3 2-3-2-3 2V3ZM9 8h6M9 12h6', cloth: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', groups: 'M4 7h16M4 12h11M4 17h7',
+  chart: 'M5 20V11M12 20V5M19 20v-7', calc: 'M6 3h12v18H6zM9 7h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01', gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM12 3v3M12 18v3M3 12h3M18 12h3',
+  more: 'M4 7h16M4 12h16M4 17h16', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', close: 'M6 6l12 12M18 6 6 18', hanger: 'M12 8.5V8a2 2 0 1 0-2-2M12 8.5 3 16.5h18l-9-8Z', camera: 'M4 8h4l1.5-2.5h5L16 8h4v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z'
+}
+export function icon(name) {
+  const svg = document.createElementNS(SVG, 'svg')
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', class: 'icon', 'aria-hidden': 'true' })) svg.setAttribute(k, v)
+  const path = document.createElementNS(SVG, 'path')
+  path.setAttribute('d', ICONS[name])
+  svg.append(path)
+  return svg
+}
+
+export const goBack = (to) => { location.hash = to }
+export const top = (title, sub, back, extra) => h('header', { class: 'top' },
+  back && h('button', { type: 'button', class: 'back', 'aria-label': 'Back', onclick: () => goBack(back) }, icon('back')),
+  h('div', { class: 'title' }, h('h1', {}, title), sub && h('p', { class: 'muted' }, sub)), extra && h('div', { class: 'tools' }, extra))
 export const card = (...children) => h('div', { class: 'card' }, ...children)
-export const stat = (label, value, tone = '') => h('div', { class: `card stat ${tone}` }, h('span', {}, label), h('b', {}, value))
+/** A card with a heading. */
+export const panel = (title, ...children) => h('section', { class: 'card' }, h('h2', {}, title), ...children)
+export const stat = (label, value, note, tone = '') => h('div', { class: `card stat ${tone}` }, h('span', {}, label), h('b', {}, value), note && h('small', {}, note))
+export const hero = (label, value, note, ...actions) => h('div', { class: 'hero' }, h('div', { class: 'figures' }, h('span', {}, label), h('b', {}, value), note && h('span', {}, note)), actions.some(Boolean) && h('div', { class: 'actions' }, actions))
 export const field = (label, control) => { control.setAttribute('aria-label', label); return h('label', { class: 'field' }, label, control) }
 export const input = (props) => h('input', props)
 export const numberInput = (props) => h('input', { type: 'number', min: 0, step: 1, inputmode: 'numeric', required: true, ...props })
-export const select = (props, options) => h('select', props, options.map(([value, label]) => h('option', { value, selected: String(value) === String(props.value) }, label)))
 export const total = (label, value, big) => h('div', { class: `total ${big ? 'big' : ''}` }, h('span', {}, label), h('span', {}, value))
-export const empty = (message) => card(h('p', { class: 'muted' }, message))
+export const pill = (text, tone = '') => h('span', { class: `pill ${tone}` }, text)
+export const empty = (message, ...actions) => h('div', { class: 'card empty' }, h('p', { class: 'muted' }, message), ...actions)
+export const link = (label, href, kind = '') => h('a', { class: `btn ${kind}`, href }, label)
+
+let groups = 0
+/**
+ * A row of choices where one is picked. It reads and writes `.value` and fires "change",
+ * so it can be used wherever a drop down list was.
+ */
+export function choice(label, options, value, kind = '') {
+  const name = `choice-${++groups}`
+  const box = h('div', { class: `choice ${kind}`, role: 'radiogroup', 'aria-label': label })
+  const radios = () => [...box.querySelectorAll('input')]
+  Object.defineProperty(box, 'value', {
+    get: () => radios().find((r) => r.checked)?.value ?? '',
+    set: (next) => { for (const r of radios()) r.checked = r.value === String(next) }
+  })
+  box.fill = (list, picked) => box.replaceChildren(...list.map(([v, text]) =>
+    h('label', {}, h('input', { type: 'radio', name, value: String(v), checked: String(v) === String(picked) }), h('span', {}, text))))
+  box.fill(options, value ?? options[0]?.[0])
+  return box
+}
 
 /** A button that runs an async job once at a time and shows any error. */
 export function button(label, job, kind = '', type = 'button') {
@@ -148,14 +188,42 @@ export function form(onSubmit, ...children) {
   }, ...children)
 }
 
+// ---- windows on top of the screen ----
+/** Fades a window out, then removes it. */
+export function dismiss(box) {
+  if (!box || box.classList.contains('leaving')) return
+  box.classList.add('leaving')
+  setTimeout(() => box.remove(), 160)
+}
+
+/** A clear question with two answers. Resolves true only when the person agrees. With `value` it also asks for text. */
+export function ask(title, message, { yes = 'Yes', no = 'Cancel', danger = false, value } = {}) {
+  return new Promise((done) => {
+    const typed = value !== undefined && input({ value, maxlength: 40, 'aria-label': title })
+    const finish = (answer) => { dismiss(box); done(typed ? (answer ? typed.value.trim() : '') : answer) }
+    const box = h('div', { class: 'overlay', onclick: (e) => { if (e.target === box) finish(false) }, onkeydown: (e) => { if (e.key === 'Escape') finish(false); if (typed && e.key === 'Enter') finish(true) } },
+      h('div', { class: 'dialog', role: 'alertdialog', 'aria-label': title }, h('h2', {}, title), message && h('p', { class: 'muted' }, message), typed,
+        h('div', { class: 'two' }, button(no, () => finish(false), 'plain cancel'), button(yes, () => finish(true), danger ? 'danger' : ''))))
+    box.cancel = () => finish(false)
+    document.body.append(box)
+    ;(typed || box.querySelector('.cancel')).focus()
+  })
+}
+
 // ---- cloth pictures ----
 const photos = new Map()
+const ready = new Map()
 export function picture(productId, name, version, load) {
-  if (!version) return h('span', { class: `swatch s${productId % 5}`, 'aria-hidden': 'true' })
+  if (!version) return h('span', { class: 'swatch blank', 'aria-hidden': 'true' }, icon('hanger'))
   const img = h('img', { class: 'swatch', alt: `${name}, tap to enlarge`, role: 'button', tabindex: 0 })
   const key = `${productId}:${version}`
-  if (!photos.has(key)) photos.set(key, load(productId).then((r) => r.photo).catch(() => { photos.delete(key); return null }))
-  photos.get(key).then((src) => { if (src) img.src = src })
+  // A picture already fetched is set at once, so redrawing a screen never makes it blink.
+  if (ready.has(key)) img.src = ready.get(key)
+  else {
+    img.classList.add('fresh')
+    if (!photos.has(key)) photos.set(key, load(productId).then((r) => { ready.set(key, r.photo); return r.photo }).catch(() => { photos.delete(key); return null }))
+    photos.get(key).then((src) => { if (src) img.src = src })
+  }
   const open = (event) => { event.preventDefault(); event.stopPropagation(); if (img.src) preview(img.src, name) }
   img.addEventListener('click', open)
   img.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(e) })
@@ -163,7 +231,7 @@ export function picture(productId, name, version, load) {
 }
 
 export function preview(src, name) {
-  const close = () => box.remove()
+  const close = () => dismiss(box)
   const box = h('div', { class: 'overlay', onclick: (e) => { if (e.target === box) close() } },
     h('div', { class: 'preview', role: 'dialog', 'aria-label': name }, h('img', { src, alt: name }), h('strong', {}, name), button('Close', close)))
   document.body.append(box)

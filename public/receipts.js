@@ -1,6 +1,6 @@
 // Receipts and statements: one description of the paper, turned into a picture, a PDF or a WhatsApp message.
 // Lines that do not apply (no discount, no stitching, nothing left) are simply left out.
-import { h, money, day, sum, statement, paidByOrder, orderName, toast, button, native } from './core.js'
+import { h, money, day, sum, statement, paidByOrder, orderName, toast, button, native, dismiss } from './core.js'
 
 const header = (acc, title, number) => ({ shop: acc.shop, contact: [acc.shopPhone, acc.shopAddress].filter(Boolean), title,
   meta: [number, ['Customer', acc.name], acc.phone && ['Phone', acc.phone]].filter(Boolean), items: [], totals: [] })
@@ -89,7 +89,7 @@ export function whatsapp(phone, message) {
 function paint(ctx, paper) {
   const W = 720, M = 44
   let y = 0
-  const font = (size, weight) => { ctx.font = `${weight} ${size}px Jakarta, system-ui, sans-serif` }
+  const font = (size, weight) => { ctx.font = `${weight} ${size}px Inter, system-ui, sans-serif` }
   const wrap = (text, width) => {
     const lines = ['']
     for (const word of String(text).split(/\s+/)) {
@@ -104,12 +104,12 @@ function paint(ctx, paper) {
     }
     return lines.filter(Boolean)
   }
-  const write = (text, { x = M, size = 22, weight = 500, color = '#12201C', width = W - 2 * M, gap = 1.45, align = 'left' } = {}) => {
+  const write = (text, { x = M, size = 22, weight = 500, color = '#141A18', width = W - 2 * M, gap = 1.45, align = 'left' } = {}) => {
     font(size, weight); ctx.fillStyle = color; ctx.textAlign = align
     for (const line of wrap(text, width)) { y += size * gap; ctx.fillText(line, x, y) }
   }
   const pair = (label, value, options = {}) => {
-    const { size = 22, weight = 500, color = '#12201C', share = 0.48 } = options
+    const { size = 22, weight = 500, color = '#141A18', share = 0.48 } = options
     const start = y
     write(value, { x: W - M, size, weight, color, width: (W - 2 * M) * (0.98 - share), align: 'right' })
     const afterValue = y
@@ -117,25 +117,25 @@ function paint(ctx, paper) {
     write(label, { size, weight, color, width: (W - 2 * M) * share })
     y = Math.max(y, afterValue)
   }
-  const rule = () => { y += 18; ctx.fillStyle = '#E6E3DA'; ctx.fillRect(M, y, W - 2 * M, 2); y += 8 }
+  const rule = () => { y += 18; ctx.fillStyle = '#E4E8E6'; ctx.fillRect(M, y, W - 2 * M, 2); y += 8 }
 
   ctx.textBaseline = 'alphabetic'
-  font(38, 800)
+  font(38, 700)
   const name = wrap(paper.shop, W - 2 * M)
   const band = 70 + name.length * 46 + paper.contact.length * 30
-  ctx.fillStyle = '#0A342D'; ctx.fillRect(0, 0, W, band)
+  ctx.fillStyle = '#0F5C4C'; ctx.fillRect(0, 0, W, band)
   y = 16
-  write(paper.shop, { size: 38, weight: 800, color: '#FFFFFF', gap: 1.2 })
-  for (const line of paper.contact) write(line, { size: 19, color: '#CFE7DE', gap: 1.5 })
+  write(paper.shop, { size: 38, weight: 700, color: '#FFFFFF', gap: 1.2 })
+  for (const line of paper.contact) write(line, { size: 19, color: '#D5EBE4', gap: 1.5 })
   y = band + 18
-  write(paper.title, { size: 28, weight: 800, color: '#0F6B58' })
+  write(paper.title, { size: 28, weight: 700, color: '#0F5C4C' })
   y += 6
-  for (const [l, v] of paper.meta) pair(l, v, { size: 22, color: '#3F4D48' })
+  for (const [l, v] of paper.meta) pair(l, v, { size: 22, color: '#5A6560' })
   if (paper.items.length) {
     rule()
     for (const item of paper.items) {
       pair(item.name, item.amount, { size: 25, weight: 700 })
-      for (const note of item.notes) write(note, { size: 20, color: '#3F4D48' })
+      for (const note of item.notes) write(note, { size: 20, color: '#5A6560' })
       y += 10
     }
   }
@@ -143,21 +143,21 @@ function paint(ctx, paper) {
   for (const [l, v, bold] of paper.totals) {
     if (!bold) { pair(l, v, { size: 24, share: 0.64 }); continue }
     // Key figures sit on a tinted band so they are seen first.
-    const options = { size: 30, weight: 800 }, start = (y += 10)
+    const options = { size: 30, weight: 700 }, start = (y += 10)
     pair(l, v, options)
     const end = y
-    ctx.fillStyle = '#E7F2ED'; ctx.fillRect(M - 16, start + 6, W - 2 * M + 32, end - start + 12)
+    ctx.fillStyle = '#E8F2EF'; ctx.fillRect(M - 16, start + 6, W - 2 * M + 32, end - start + 12)
     y = start
     pair(l, v, options)
     y += 18
   }
   rule()
-  write('Thank you!', { x: W / 2, align: 'center', size: 22, weight: 700, color: '#0F6B58' })
+  write('Thank you!', { x: W / 2, align: 'center', size: 22, weight: 700, color: '#0F5C4C' })
   return { width: W, height: Math.ceil(y + 36) }
 }
 
 export async function draw(paper) {
-  await Promise.all([500, 700, 800].map((w) => document.fonts.load(`${w} 20px Jakarta`))).catch(() => {})
+  await Promise.all([500, 600, 700].map((w) => document.fonts.load(`${w} 20px Inter`))).catch(() => {})
   const canvas = document.createElement('canvas')
   const size = paint(canvas.getContext('2d'), paper)
   // Long statements stay within what phone browsers can draw.
@@ -225,15 +225,15 @@ export async function openPaper(paper, { phone } = {}) {
   const name = (ext) => `${paper.file}.${ext}`
   const image = png(canvas)
   const file = new File([image], name('png'), { type: 'image/png' })
-  const close = () => box.remove()
+  const close = () => dismiss(box)
   const buttons = native()
-    ? [button('Share or save picture', () => sendFile(image, name('png'))), button('Share or save PDF', () => sendFile(pdf(canvas), name('pdf')), 'ghost')]
+    ? [button('Share or save picture', () => sendFile(image, name('png')), phone ? 'ghost' : ''), button('Share or save PDF', () => sendFile(pdf(canvas), name('pdf')), 'ghost')]
     : [navigator.canShare?.({ files: [file] }) && button('Share picture', () => navigator.share({ files: [file] }).catch((e) => { if (e.name !== 'AbortError') toast('Sharing did not work. Download it instead.') })),
       button('Download PDF', () => download(pdf(canvas), name('pdf')), 'ghost'), button('Download picture', () => download(image, name('png')), 'ghost')]
   const box = h('div', { class: 'overlay', onclick: (e) => { if (e.target === box) close() } },
     h('div', { class: 'preview paper', role: 'dialog', 'aria-label': paper.title },
       h('div', { class: 'scroll' }, h('img', { src: canvas.toDataURL('image/png'), alt: asText(paper) })),
-      phone && button('Send on WhatsApp', () => whatsapp(phone, asText(paper)), 'gold'),
+      phone && button('Send on WhatsApp', () => whatsapp(phone, asText(paper))),
       ...buttons.filter(Boolean), button('Close', close, 'ghost')))
   document.querySelectorAll('.overlay').forEach((el) => el.remove())
   document.body.append(box)
