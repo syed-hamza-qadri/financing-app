@@ -1,18 +1,43 @@
-name: Build Android APK
+name: Release Android APK
 
+# Every push to main: test, build, sign with the same key, and publish one APK under Releases.
+# The web app is not touched here; Vercel deploys it on its own.
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# One release at a time, so two quick pushes cannot collide.
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
 jobs:
-  apk:
+  release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Check the signing secrets
+        env:
+          HAS_KEY: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.KEYSTORE_PASSWORD != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::error::Add the secrets KEYSTORE_BASE64 and KEYSTORE_PASSWORD under Settings, Secrets and variables, Actions."
+            exit 1
+          fi
+
+      - name: Set the version
+        run: |
+          echo "VERSION=1.0.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -20,8 +45,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+
       - name: Test the server
         run: npm ci && npm test
+
       - name: Prepare the Android project
         working-directory: mobile
         env:
@@ -31,18 +58,40 @@ jobs:
           rm -rf www android && cp -r ../public www
           npx cap add android
           python3 prepare.py
-          mkdir -p ~/.android && cp debug.keystore ~/.android/debug.keystore
-      - name: Build the APK
+
+      - name: Build the release APK
         working-directory: mobile/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/Cloth-Financing.apk"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: Cloth-Financing-APK
-          path: Cloth-Financing.apk
-      - name: Publish a download link under Releases
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Sign and check the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          KEY="$RUNNER_TEMP/release.p12"
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEY"
+          TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          OUT="Cloth-Financing-$VERSION.apk"
+          "$TOOLS/zipalign" -p -f 4 mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$KEY" --ks-type PKCS12 --ks-pass env:KEYSTORE_PASSWORD --out "$OUT" "$RUNNER_TEMP/aligned.apk"
+          "$TOOLS/apksigner" verify --print-certs "$OUT"
+
+      # Runs only when every step above worked, so a broken build never becomes a release.
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "build-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" Cloth-Financing.apk --title "Cloth Financing build $GITHUB_RUN_NUMBER" --notes "Download the APK on your phone and install it."
+        run: |
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG is already published."
+            exit 0
+          fi
+          LAST="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
+          {
+            echo "## What changed"
+            git log --no-merges --max-count=10 --pretty='- %s' ${LAST:+"$LAST..HEAD"}
+          } > notes.md
+          gh release create "$TAG" "Cloth-Financing-$VERSION.apk" --target "$GITHUB_SHA" --title "Cloth Financing $VERSION" --notes-file notes.md --latest
