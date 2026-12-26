@@ -60,7 +60,9 @@ export async function call(action, data = {}) {
     response = await fetch(`${server()}/api`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(sent && { Authorization: `Bearer ${sent}` }) },
-      body: JSON.stringify({ ...data, action })
+      body: JSON.stringify({ ...data, action }),
+      // A request that hangs on a weak signal is given up, so no button stays stuck.
+      signal: AbortSignal.timeout?.(30000)
     })
   } catch {
     throw new Error('No connection. Check your internet and try again.')

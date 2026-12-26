@@ -13,6 +13,7 @@
 }
 * { box-sizing: border-box; margin: 0; padding: 0 }
 html { -webkit-text-size-adjust: 100% }
+#app { overflow-x: clip }
 body { font-family: Inter, system-ui, sans-serif; background: var(--ground); color: var(--ink); font-size: 15px; line-height: 1.45; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: contain; -webkit-font-smoothing: antialiased }
 button, input { font: inherit; color: inherit }
 button { cursor: pointer; border: 0; background: none }

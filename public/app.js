@@ -24,7 +24,9 @@ function show(content, options = {}) {
   const route = location.hash || '#/'
   // The same screen with new data fades from old to new, so a row that was added or removed never jumps.
   if (route === drawn && main.children.length && document.startViewTransition && !calm.matches && !document.hidden) {
-    document.startViewTransition(() => { if (seq === shows) paint(content, options) })
+    const fade = document.startViewTransition(() => { if (seq === shows) paint(content, options) })
+    // A newer change cuts a running fade short. That is normal, not an error.
+    for (const step of [fade.ready, fade.finished, fade.updateCallbackDone]) step?.catch(() => {})
   } else paint(content, options)
 }
 
